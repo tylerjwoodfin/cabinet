@@ -8,7 +8,13 @@ import subprocess
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
-from cabinet.telegram import DEFAULT_TIMEOUT, Telegram, telegram, _default_openclaw_bin
+from cabinet.telegram import (
+    DEFAULT_TIMEOUT,
+    Telegram,
+    _default_openclaw_bin,
+    _resolve_openclaw_bin,
+    telegram,
+)
 
 
 def _make_telegram(
@@ -235,11 +241,43 @@ def test_init_reads_config_aliases():
         ("telegram", "openclaw_bin"): "/usr/local/bin/openclaw",
     }.get(keys)
 
-    client = Telegram(cab=cab)
+    with (
+        patch("cabinet.telegram.Path.is_file", return_value=True),
+        patch("cabinet.telegram.os.access", return_value=True),
+    ):
+        client = Telegram(cab=cab)
     assert client.bot_token is None
     assert client.target == "4242"
     assert client.channel == "telegram"
     assert client.openclaw_bin == "/usr/local/bin/openclaw"
+
+
+def test_init_ignores_openclaw_bin_missing_on_this_host():
+    cab = MagicMock()
+    cab.get.side_effect = lambda *keys: {
+        ("telegram", "bot_token"): None,
+        ("telegram", "token"): None,
+        ("telegram", "target"): "1",
+        ("telegram", "chat_id"): None,
+        ("telegram", "channel"): None,
+        ("telegram", "openclaw_bin"): (
+            "/home/tyler/git/tools/video_to_cloud/scripts/openclaw-on-ice"
+        ),
+    }.get(keys)
+    wrapper = MagicMock()
+    wrapper.is_file.return_value = True
+    with (
+        patch("cabinet.telegram.DIARY_LLM_OPENCLAW", wrapper),
+        patch("cabinet.telegram.Path.is_file", return_value=False),
+        patch("cabinet.telegram.os.access", return_value=True),
+    ):
+        client = Telegram(cab=cab)
+    assert client.openclaw_bin == str(wrapper)
+
+
+def test_resolve_openclaw_bin_uses_bare_command_on_path():
+    with patch("cabinet.telegram.shutil.which", return_value="/opt/homebrew/bin/openclaw"):
+        assert _resolve_openclaw_bin("openclaw") == "/opt/homebrew/bin/openclaw"
 
 
 def test_default_openclaw_bin_prefers_diary_llm_wrapper():
@@ -255,7 +293,12 @@ def test_default_openclaw_bin_prefers_diary_llm_wrapper():
 def test_default_openclaw_bin_falls_back_to_path():
     wrapper = MagicMock()
     wrapper.is_file.return_value = False
-    with patch("cabinet.telegram.DIARY_LLM_OPENCLAW", wrapper):
+    legacy = MagicMock()
+    legacy.is_file.return_value = False
+    with (
+        patch("cabinet.telegram.DIARY_LLM_OPENCLAW", wrapper),
+        patch("cabinet.telegram._LEGACY_DIARY_LLM_OPENCLAW", legacy),
+    ):
         assert _default_openclaw_bin() == "openclaw"
 
 
