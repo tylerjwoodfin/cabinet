@@ -26,14 +26,45 @@ TELEGRAM_API_ROOT = "https://api.telegram.org"
 DEFAULT_CHANNEL = "telegram"
 DEFAULT_OPENCLAW_BIN = "openclaw"
 DEFAULT_TIMEOUT = 60
-DIARY_LLM_OPENCLAW = Path.home() / "git/tools/diary-llm/scripts/openclaw-gateway"
+DIARY_LLM_OPENCLAW = Path.home() / "git/tools/openclaw/diary/scripts/openclaw-gateway"
+_LEGACY_DIARY_LLM_OPENCLAW = Path.home() / "git/tools/diary-llm/scripts/openclaw-gateway"
 
 
 def _default_openclaw_bin() -> str:
     """Prefer diary-llm's Gateway-bundled CLI when present (Homebrew can lag)."""
-    if DIARY_LLM_OPENCLAW.is_file() and os.access(DIARY_LLM_OPENCLAW, os.X_OK):
-        return str(DIARY_LLM_OPENCLAW)
+    for wrapper in (DIARY_LLM_OPENCLAW, _LEGACY_DIARY_LLM_OPENCLAW):
+        if wrapper.is_file() and os.access(wrapper, os.X_OK):
+            return str(wrapper)
     return DEFAULT_OPENCLAW_BIN
+
+
+def _usable_openclaw_bin(path: str) -> str | None:
+    """Return ``path`` when this host can execute it.
+
+    Cabinet config is shared. ``telegram.openclaw_bin`` may be an absolute
+    path that exists only on another machine (the cloud host's
+    ``openclaw-on-ice`` script). A missing path must not block sends here.
+    """
+    expanded = os.path.expanduser(path.strip())
+    if not expanded:
+        return None
+    candidate = Path(expanded)
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    if "/" not in expanded:
+        found = shutil.which(expanded)
+        if found:
+            return found
+    return None
+
+
+def _resolve_openclaw_bin(configured: str | None) -> str:
+    """Use a configured CLI when it exists on this host, else the local default."""
+    if configured:
+        usable = _usable_openclaw_bin(configured)
+        if usable:
+            return usable
+    return _default_openclaw_bin()
 
 
 def _config_str(cab: cabinet.Cabinet, *keys: str) -> str | None:
@@ -61,7 +92,7 @@ class Telegram:
         self.cab = cab if cab is not None else cabinet.Cabinet()
         self.target = _config_str(self.cab, "target", "chat_id")
         self.channel = _config_str(self.cab, "channel") or DEFAULT_CHANNEL
-        self.openclaw_bin = _config_str(self.cab, "openclaw_bin") or _default_openclaw_bin()
+        self.openclaw_bin = _resolve_openclaw_bin(_config_str(self.cab, "openclaw_bin"))
         self.bot_token = _config_str(self.cab, "bot_token", "token")
 
     def send(

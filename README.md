@@ -288,7 +288,7 @@ cabinet -p email from_pw example
 - By default Cabinet sends through **OpenClaw** (`openclaw message send`), the same path diary-llm uses. You only need a chat id.
 - **`telegram.target`:** Chat id (string or number). **`telegram.chat_id`** is accepted as an alias.
 - **`telegram.channel`** (optional): OpenClaw channel. Default **`telegram`**.
-- **`telegram.openclaw_bin`** (optional): OpenClaw executable. Defaults to diary-llm's Gateway wrapper when that script exists, otherwise **`openclaw`**.
+- **`telegram.openclaw_bin`** (optional): OpenClaw executable. Defaults to the diary-llm Gateway wrapper (`~/git/tools/openclaw/diary/scripts/openclaw-gateway`) when that script exists, otherwise **`openclaw`**. If the configured path is not executable on this host, Cabinet uses that same local default. A shared value set for another machine (the cloud host's `openclaw-on-ice` script) does not block sends here.
 - **`telegram.bot_token`** (optional): If set, send via the Telegram Bot API instead of OpenClaw. **`telegram.token`** is accepted as an alias.
 
 In Cabinet (`cabinet -e`), add the `telegram` object:
