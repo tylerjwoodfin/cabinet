@@ -571,6 +571,8 @@ cabinet --telegram "Dinner is ready"
 
 If **`target`** is omitted, **`telegram.target`** from Cabinet data is used (see [telegram configuration](#telegram-configuration)).
 
+OpenClaw sends that fail on a dropped connection are retried after 5 and 15 seconds. An error is logged only if every attempt fails.
+
 `**cab.log()**` / `**cabinet --log**` write only to **local files** (classic `**.log`** lines). There are **no** network calls. If `**logging.loki_enabled`** is true in `config.json`, each event also appends a structured line to a matching **local `.jsonl`** file for **Promtail on that host** to ship to **central Loki**. Failures to write are printed to **stderr** and do not propagate as exceptions from `log()`.
 
 **MongoDB** is only for Cabinet’s `**get` / `put`** data. Logs are **files** (and optional **Loki**).

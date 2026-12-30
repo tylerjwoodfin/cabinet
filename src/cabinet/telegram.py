@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -26,6 +28,9 @@ TELEGRAM_API_ROOT = "https://api.telegram.org"
 DEFAULT_CHANNEL = "telegram"
 DEFAULT_OPENCLAW_BIN = "openclaw"
 DEFAULT_TIMEOUT = 60
+# Waits before each retry when OpenClaw reports a dropped connection to Telegram.
+NETWORK_RETRY_DELAYS = (5, 15)
+_NETWORK_ERROR = re.compile(r"network request for '\w+' failed", re.IGNORECASE)
 DIARY_LLM_OPENCLAW = Path.home() / "git/tools/openclaw/diary/scripts/openclaw-gateway"
 _LEGACY_DIARY_LLM_OPENCLAW = Path.home() / "git/tools/diary-llm/scripts/openclaw-gateway"
 
@@ -137,7 +142,11 @@ class Telegram:
         return True
 
     def _send_openclaw(self, chat_id: str, text: str, timeout: int) -> bool:
-        """Send via ``openclaw message send``, matching diary-llm."""
+        """Send via ``openclaw message send``, matching diary-llm.
+
+        A dropped connection to Telegram is retried; other failures are not. If the
+        connection drops after Telegram accepts the message, a retry can repeat it.
+        """
         binary = shutil.which(self.openclaw_bin) or self.openclaw_bin
         cmd = [
             binary,
@@ -150,29 +159,37 @@ class Telegram:
             "--message",
             text,
         ]
-        try:
-            proc = subprocess.run(
-                cmd,
-                check=False,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-            )
-        except FileNotFoundError:
+        for delay in (*NETWORK_RETRY_DELAYS, None):
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=timeout,
+                )
+            except FileNotFoundError:
+                self.cab.log(
+                    f"{self.openclaw_bin} not found; set telegram.bot_token "
+                    "or install OpenClaw",
+                    level="error",
+                )
+                return False
+            except subprocess.TimeoutExpired:
+                self.cab.log("OpenClaw Telegram send timed out", level="error")
+                return False
+            if proc.returncode == 0:
+                return True
+            err = (proc.stderr or proc.stdout or "").strip()
+            if delay is None or not _NETWORK_ERROR.search(err):
+                break
             self.cab.log(
-                f"{self.openclaw_bin} not found; set telegram.bot_token "
-                "or install OpenClaw",
-                level="error",
+                f"OpenClaw Telegram send hit a network error; retrying in {delay}s",
+                level="info",
             )
-            return False
-        except subprocess.TimeoutExpired:
-            self.cab.log("OpenClaw Telegram send timed out", level="error")
-            return False
-        if proc.returncode == 0:
-            return True
-        err = (proc.stderr or proc.stdout or "").strip()[:300]
+            time.sleep(delay)
         self.cab.log(
-            f"OpenClaw Telegram send failed: {err or proc.returncode}",
+            f"OpenClaw Telegram send failed: {err[:300] or proc.returncode}",
             level="error",
         )
         return False
