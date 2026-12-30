@@ -10,6 +10,7 @@ from urllib.error import HTTPError, URLError
 
 from cabinet.telegram import (
     DEFAULT_TIMEOUT,
+    NETWORK_RETRY_DELAYS,
     Telegram,
     _default_openclaw_bin,
     _resolve_openclaw_bin,
@@ -163,6 +164,66 @@ def test_send_openclaw_nonzero_exit():
         if call.kwargs.get("level") == "error"
     ]
     assert any("gateway down" in msg for msg in error_logs)
+
+
+def _network_error_proc() -> MagicMock:
+    proc = MagicMock()
+    proc.returncode = 1
+    proc.stdout = ""
+    proc.stderr = "OutboundDeliveryError: Network request for 'sendMessage' failed!"
+    return proc
+
+
+def _error_logs(client: Telegram) -> list[str]:
+    return [
+        call.args[0]
+        for call in client.cab.log.call_args_list
+        if call.kwargs.get("level") == "error"
+    ]
+
+
+def test_send_openclaw_retries_network_error():
+    client = _make_telegram()
+    with (
+        patch("cabinet.telegram.shutil.which", return_value="openclaw"),
+        patch(
+            "cabinet.telegram.subprocess.run",
+            side_effect=[_network_error_proc(), _ok_proc()],
+        ) as run,
+        patch("cabinet.telegram.time.sleep") as sleep,
+    ):
+        assert client.send("hi", is_quiet=True) is True
+    assert run.call_count == 2
+    sleep.assert_called_once_with(NETWORK_RETRY_DELAYS[0])
+    assert not _error_logs(client)
+
+
+def test_send_openclaw_logs_one_error_when_retries_run_out():
+    client = _make_telegram()
+    with (
+        patch("cabinet.telegram.shutil.which", return_value="openclaw"),
+        patch(
+            "cabinet.telegram.subprocess.run", return_value=_network_error_proc()
+        ) as run,
+        patch("cabinet.telegram.time.sleep") as sleep,
+    ):
+        assert client.send("hi") is False
+    assert run.call_count == len(NETWORK_RETRY_DELAYS) + 1
+    assert [call.args[0] for call in sleep.call_args_list] == list(NETWORK_RETRY_DELAYS)
+    assert len(_error_logs(client)) == 1
+
+
+def test_send_openclaw_does_not_retry_other_errors():
+    client = _make_telegram()
+    proc = MagicMock(returncode=1, stdout="", stderr="chat not found")
+    with (
+        patch("cabinet.telegram.shutil.which", return_value="openclaw"),
+        patch("cabinet.telegram.subprocess.run", return_value=proc) as run,
+        patch("cabinet.telegram.time.sleep") as sleep,
+    ):
+        assert client.send("hi") is False
+    run.assert_called_once()
+    sleep.assert_not_called()
 
 
 def test_send_handles_http_error():
